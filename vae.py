@@ -1,5 +1,3 @@
-from functools import lru_cache
-
 import numpy as np
 
 
@@ -25,7 +23,6 @@ def convolve_image(image, kernel, bias=0.0, stride=1, padding=0):
 
 def pad_image(image, padding):
     return np.pad(image, ((padding, padding), (padding, padding)))
-
 
 
 def apply_kernel(image, kernel, start_row, start_column, bias=0.0):
@@ -57,15 +54,12 @@ def relu(feature_map):
     return np.maximum(feature_map, 0)
 
 
-
 def flatten(feature_maps):
     return feature_maps.reshape(-1).copy()
 
 
-
 def dense(inputs, weights, biases):
     return np.matmul(inputs, weights) + biases
-
 
 
 def initialize_dense(input_count, neuron_count, rng):
@@ -89,24 +83,23 @@ def initialize_convolution(input_channels, filter_count, kernel_size, rng):
     return kernels, biases
 
 
-def convolution(inputs, kernels, biases, stride=1, padding=0, cache=None):
+def convolution(inputs, kernels, biases, stride=1, padding=0):
     channels, height, width = inputs.shape
     filter_count, _, kernel_height, kernel_width = kernels.shape
     output_height = convolution_output_size(height, kernel_height, stride, padding)
     output_width = convolution_output_size(width, kernel_width, stride, padding)
-    patches = image_to_patches(inputs, kernel_height, kernel_width, stride, padding)
-    filter_weights = kernels_to_matrix(kernels)
-    weighted_sums = np.matmul(patches, filter_weights)
-    weighted_sums += biases
-    if cache is not None:
-        cache["patches"] = patches
-    return weighted_sums.T.reshape(filter_count, output_height, output_width)
+    output = np.zeros((filter_count, output_height, output_width), dtype=float)
 
+    for filter_index in range(filter_count):
+        for channel in range(channels):
+            output[filter_index] += convolve_image(inputs[channel], kernels[filter_index, channel], stride=stride, padding=padding)
+        output[filter_index] += biases[filter_index]
+
+    return output
 
 
 def activate_feature_maps(feature_maps):
     return np.maximum(feature_maps, 0)
-
 
 
 def sample_latent(mean, log_variance, rng):
@@ -115,25 +108,17 @@ def sample_latent(mean, log_variance, rng):
     return latent, noise
 
 
-
 def unflatten(values, channels, height, width):
     return values.reshape(channels, height, width).copy()
-
 
 
 def upsample(feature_maps, scale=2):
     return np.repeat(np.repeat(feature_maps, scale, axis=1), scale, axis=2)
 
 
-
 def sigmoid(feature_maps):
     exponential = np.exp(-np.abs(feature_maps))
-    return np.where(
-        feature_maps >= 0,
-        1.0 / (1.0 + exponential),
-        exponential / (1.0 + exponential)
-    )
-
+    return np.where(feature_maps >= 0, 1.0 / (1.0 + exponential), exponential / (1.0 + exponential))
 
 
 def reconstruction_loss(original, reconstruction):
@@ -141,20 +126,16 @@ def reconstruction_loss(original, reconstruction):
     return 0.5 * np.sum(difference * difference)
 
 
-
 def kl_loss(mean, log_variance):
     return 0.5 * np.sum(mean * mean + np.exp(log_variance) - 1.0 - log_variance)
-
 
 
 def reconstruction_loss_backward(original, reconstruction):
     return reconstruction - original
 
 
-
 def sigmoid_backward(sigmoid_output, output_gradients):
     return output_gradients * sigmoid_output * (1.0 - sigmoid_output)
-
 
 
 def apply_kernel_backward(image, kernel, start_row, start_column, output_gradient):
@@ -219,74 +200,49 @@ def convolve_image_backward(image, kernel, output_gradients, stride=1, padding=0
 
 def upsample_backward(output_gradients, scale=2):
     channels, output_height, output_width = output_gradients.shape
-    blocks = output_gradients.reshape(
-        channels, output_height // scale, scale, output_width // scale, scale
-    )
+    blocks = output_gradients.reshape(channels, output_height // scale, scale, output_width // scale, scale)
     return np.sum(blocks, axis=(2, 4))
 
 
-
 def dense_backward(inputs, weights, output_gradients):
-    return (
-        np.matmul(output_gradients, weights.T),
-        np.outer(inputs, output_gradients),
-        output_gradients.copy()
-    )
-
+    return (np.matmul(output_gradients, weights.T), np.outer(inputs, output_gradients), output_gradients.copy())
 
 
 def relu_backward(inputs, output_gradients):
     return np.where(inputs > 0, output_gradients, 0.0)
 
 
-
 def activate_feature_maps_backward(inputs, output_gradients):
     return np.where(inputs > 0, output_gradients, 0.0)
 
 
+def convolution_backward(inputs, kernels, output_gradients, stride=1, padding=0):
+    channels = inputs.shape[0]
+    filter_count = kernels.shape[0]
+    input_gradients = np.zeros_like(inputs, dtype=float)
+    kernel_gradients = np.zeros_like(kernels, dtype=float)
+    bias_gradients = np.zeros(filter_count, dtype=float)
 
-def convolution_backward(inputs, kernels, output_gradients, stride=1, padding=0, cache=None):
-    channels, height, width = inputs.shape
-    filter_count, _, kernel_height, kernel_width = kernels.shape
-    if cache is None:
-        patches = image_to_patches(inputs, kernel_height, kernel_width, stride, padding)
-    else:
-        patches = cache["patches"]
+    for filter_index in range(filter_count):
+        bias_gradients[filter_index] = np.sum(output_gradients[filter_index])
+        for channel in range(channels):
+            image_gradients, weight_gradients, _ = convolve_image_backward(inputs[channel], kernels[filter_index, channel], output_gradients[filter_index], stride=stride, padding=padding)
+            input_gradients[channel] += image_gradients
+            kernel_gradients[filter_index, channel] = weight_gradients
 
-    filter_weights = kernels_to_matrix(kernels)
-    gradient_matrix = output_gradients.reshape(filter_count, -1).T
-    weight_matrix_gradients = np.matmul(patches.T, gradient_matrix)
-    patch_gradients = np.matmul(gradient_matrix, filter_weights.T)
-    bias_gradients = np.sum(gradient_matrix, axis=0)
-    kernel_gradients = weight_matrix_gradients.T.reshape(kernels.shape)
-
-    indices, original_indices = _patch_indices(
-        channels, height, width, kernel_height, kernel_width, stride, padding
-    )
-    padded_gradients = np.zeros(channels * (height + 2 * padding) * (width + 2 * padding))
-    # add.at correctly sums repeated indices from overlapping patches.
-    np.add.at(padded_gradients, indices.ravel(), patch_gradients.ravel())
-    input_gradients = np.take(padded_gradients, original_indices)
     return input_gradients, kernel_gradients, bias_gradients
 
 
-
 def sample_latent_backward(log_variance, noise, latent_gradients):
-    return (
-        latent_gradients.copy(),
-        latent_gradients * noise * 0.5 * np.exp(0.5 * log_variance)
-    )
-
+    return (latent_gradients.copy(), latent_gradients * noise * 0.5 * np.exp(0.5 * log_variance))
 
 
 def kl_loss_backward(mean, log_variance):
     return mean.copy(), 0.5 * (np.exp(log_variance) - 1.0)
 
 
-
 def update_parameter(parameter, gradients, learning_rate):
     np.subtract(parameter, learning_rate * gradients, out=parameter)
-
 
 
 def initialize_encoder(image_shape, filter_counts, latent_size, rng, kernel_size=3, stride=2, padding=1):
@@ -316,10 +272,9 @@ def encode(inputs, encoder):
     layer_cache = []
 
     for layer in encoder["layers"]:
-        convolution_cache = {}
-        feature_maps = convolution(current, layer["kernels"], layer["biases"], stride=layer["stride"], padding=layer["padding"], cache=convolution_cache)
+        feature_maps = convolution(current, layer["kernels"], layer["biases"], stride=layer["stride"], padding=layer["padding"])
 
-        layer_cache.append({"inputs": current, "feature_maps": feature_maps, "convolution": convolution_cache})
+        layer_cache.append({"inputs": current, "feature_maps": feature_maps})
 
         current = activate_feature_maps(feature_maps)
 
@@ -376,10 +331,9 @@ def decode(latent, decoder):
 
         enlarged_maps = upsample(current, scale=layer["scale"])
 
-        convolution_cache = {}
-        feature_maps = convolution(enlarged_maps, layer["kernels"], layer["biases"], stride=1, padding=layer["padding"], cache=convolution_cache)
+        feature_maps = convolution(enlarged_maps, layer["kernels"], layer["biases"], stride=1, padding=layer["padding"])
 
-        layer_cache.append({"inputs": enlarged_maps, "feature_maps": feature_maps, "convolution": convolution_cache})
+        layer_cache.append({"inputs": enlarged_maps, "feature_maps": feature_maps})
 
         if index == len(decoder["layers"]) - 1:
             current = sigmoid(feature_maps)
@@ -404,7 +358,7 @@ def decode_backward(reconstruction_gradients, decoder, cache):
         else:
             feature_gradients = activate_feature_maps_backward(saved["feature_maps"], current_gradients)
 
-        enlarged_gradients, kernel_gradients, bias_gradients = convolution_backward(saved["inputs"], layer["kernels"], feature_gradients, stride=1, padding=layer["padding"], cache=saved.get("convolution"))
+        enlarged_gradients, kernel_gradients, bias_gradients = convolution_backward(saved["inputs"], layer["kernels"], feature_gradients, stride=1, padding=layer["padding"])
 
         layer_gradients[index] = {"kernels": kernel_gradients, "biases": bias_gradients}
 
@@ -442,7 +396,7 @@ def encode_backward(mean_gradients, log_variance_gradients, encoder, cache):
 
         convolution_gradients = activate_feature_maps_backward(saved["feature_maps"], current_gradients)
 
-        current_gradients, kernel_gradients, bias_gradients = convolution_backward(saved["inputs"], layer["kernels"], convolution_gradients, stride=layer["stride"], padding=layer["padding"], cache=saved.get("convolution"))
+        current_gradients, kernel_gradients, bias_gradients = convolution_backward(saved["inputs"], layer["kernels"], convolution_gradients, stride=layer["stride"], padding=layer["padding"])
 
         layer_gradients[index] = {"kernels": kernel_gradients, "biases": bias_gradients}
 
@@ -479,22 +433,18 @@ def update_decoder(decoder, gradients, learning_rate):
 
 
 def train_step(inputs, encoder, decoder, rng, learning_rate, beta):
-    # Forward pass.
     mean, log_variance, encoder_cache = encode(inputs, encoder)
     latent, noise = sample_latent(mean, log_variance, rng)
     reconstruction, decoder_cache = decode(latent, decoder)
 
-    # Calculate losses.
     pixel_loss = reconstruction_loss(inputs, reconstruction)
     latent_loss = kl_loss(mean, log_variance)
     total_loss = pixel_loss + beta * latent_loss
 
-    # Backward through the decoder.
     reconstruction_gradients = reconstruction_loss_backward(inputs, reconstruction)
 
     latent_gradients, decoder_gradients = decode_backward(reconstruction_gradients, decoder, decoder_cache)
 
-    # Backward through sampling and KL loss.
     mean_gradients, log_variance_gradients = sample_latent_backward(log_variance, noise, latent_gradients)
 
     kl_mean_gradients, kl_log_variance_gradients = kl_loss_backward(mean, log_variance)
@@ -503,59 +453,9 @@ def train_step(inputs, encoder, decoder, rng, learning_rate, beta):
         mean_gradients[index] += beta * kl_mean_gradients[index]
         log_variance_gradients[index] += beta * kl_log_variance_gradients[index]
 
-    # Backward through the encoder.
     _, encoder_gradients = encode_backward(mean_gradients, log_variance_gradients, encoder, encoder_cache)
 
-    # Update parameters after all gradients are calculated.
     update_encoder(encoder, encoder_gradients, learning_rate)
     update_decoder(decoder, decoder_gradients, learning_rate)
 
     return total_loss, pixel_loss, latent_loss
-
-
-@lru_cache(maxsize=64)
-def _patch_indices(channels, height, width, kernel_height, kernel_width, stride, padding):
-    """Cache coordinates, not image values. Loops run once per layer shape."""
-    output_height = convolution_output_size(height, kernel_height, stride, padding)
-    output_width = convolution_output_size(width, kernel_width, stride, padding)
-    padded_height = height + 2 * padding
-    padded_width = width + 2 * padding
-    indices = np.empty((output_height * output_width, channels * kernel_height * kernel_width), dtype=np.intp)
-    position = 0
-    for output_row in range(output_height):
-        for output_column in range(output_width):
-            feature = 0
-            for channel in range(channels):
-                for kernel_row in range(kernel_height):
-                    for kernel_column in range(kernel_width):
-                        row = output_row * stride + kernel_row
-                        column = output_column * stride + kernel_column
-                        indices[position, feature] = (channel * padded_height + row) * padded_width + column
-                        feature += 1
-            position += 1
-
-    # Coordinates selecting the original image from its padded gradient.
-    original_indices = np.empty((channels, height, width), dtype=np.intp)
-    for channel in range(channels):
-        for row in range(height):
-            for column in range(width):
-                original_indices[channel, row, column] = (
-                    (channel * padded_height + row + padding) * padded_width
-                    + column + padding
-                )
-    return indices, original_indices
-
-
-
-def image_to_patches(inputs, kernel_height, kernel_width, stride, padding):
-    channels, height, width = inputs.shape
-    indices, _ = _patch_indices(channels, height, width, kernel_height, kernel_width, stride, padding)
-    padded = np.pad(inputs, ((0, 0), (padding, padding), (padding, padding)))
-    return np.take(padded, indices)
-
-
-
-def kernels_to_matrix(kernels):
-    filter_count = kernels.shape[0]
-    return kernels.reshape(filter_count, -1).T
-
