@@ -1,4 +1,6 @@
 import csv
+import pickle
+from pathlib import Path
 
 import numpy as np
 
@@ -28,3 +30,21 @@ def load_images(path, height=28, width=28, limit=None):
             labels.append(label)
 
     return np.array(images), np.array(labels, dtype=int)
+
+
+def save_checkpoint(path, encoder, decoder, rng, epoch, history, learning_rate, beta):
+    checkpoint = {"encoder": encoder, "decoder": decoder, "rng_state": rng.bit_generator.state, "epoch": epoch, "history": history, "learning_rate": learning_rate, "beta": beta}
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_suffix(".tmp")
+
+    with temporary_path.open("wb") as file:
+        pickle.dump(checkpoint, file)
+
+    temporary_path.replace(path)
+
+
+def load_checkpoint(path):
+    with open(path, "rb") as file:
+        return pickle.load(file)

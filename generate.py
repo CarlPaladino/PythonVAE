@@ -1,18 +1,11 @@
-"""Generate characters and visualize a saved VAE without training it.
-
-Run: python generate.py
-Open plot windows too: python generate.py --show
-"""
-
 import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from proposals.vae_speedup.vae import decode, encode
-from src.checkpoints import load_checkpoint
-from src.data import load_images
+from utils import load_checkpoint, load_images
+from vae import decode, encode
 
 
 def latest_checkpoint():
@@ -70,8 +63,6 @@ def project_latents(means, generated_latents, latent_axes=None):
         axis_labels = ("Latent dimension 0", "Latent dimension 1")
         method = "Two-dimensional latent space"
     else:
-        # Fit PCA to the encoded image means, then use the SAME projection
-        # for random latent samples. A projection loses information.
         center = np.mean(means, axis=0)
         centered = means - center
         _, singular_values, directions = np.linalg.svd(centered, full_matrices=False)

@@ -1,15 +1,10 @@
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
-from proposals.vae_speedup.plots import save_reconstructions
-from proposals.vae_speedup.vae import initialize_decoder, initialize_encoder, train_step
-from src.checkpoints import save_checkpoint
-from src.data import load_images
-
-# from src.plots import save_reconstructions
-# from src.vae import initialize_decoder, initialize_encoder, train_step
+from plots import save_reconstructions
+from utils import load_images, save_checkpoint
+from vae import initialize_decoder, initialize_encoder, train_step
 
 
 def train(inputs, encoder, decoder, rng, epochs, learning_rate, beta, latent_size):

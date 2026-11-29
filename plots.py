@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from proposals.vae_speedup.vae import decode, encode
+from vae import decode, encode
 
 
 def save_reconstructions(path, inputs, encoder, decoder, epoch, sample_count=5):
