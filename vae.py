@@ -11,12 +11,12 @@ def convolve_image(image, kernel, bias=0.0, stride=1, padding=0):
     padded_image = pad_image(image, padding)
     output = np.zeros((output_height, output_width), dtype=float)
 
-    for output_row in range(output_height):
-        for output_column in range(output_width):
-            start_row = output_row * stride
-            start_column = output_column * stride
+    for kernel_row in range(kernel_height):
+        for kernel_column in range(kernel_width):
+            pixels = padded_image[kernel_row : kernel_row + output_height * stride : stride, kernel_column : kernel_column + output_width * stride : stride]
+            output += pixels * kernel[kernel_row, kernel_column]
 
-            output[output_row, output_column] = apply_kernel(padded_image, kernel, start_row, start_column, bias)
+    output += bias
 
     return output
 
@@ -162,39 +162,22 @@ def apply_kernel_backward(image, kernel, start_row, start_column, output_gradien
 
 def convolve_image_backward(image, kernel, output_gradients, stride=1, padding=0):
     padded_image = pad_image(image, padding)
-
     padded_gradients = np.zeros(padded_image.shape, dtype=float)
     kernel_gradients = np.zeros(kernel.shape, dtype=float)
-    bias_gradient = 0.0
-
     output_height, output_width = output_gradients.shape
     kernel_height, kernel_width = kernel.shape
 
-    for output_row in range(output_height):
-        for output_column in range(output_width):
-            start_row = output_row * stride
-            start_column = output_column * stride
-
-            image_contribution, kernel_contribution, bias_contribution = apply_kernel_backward(padded_image, kernel, start_row, start_column, output_gradients[output_row, output_column])
-
-            for kernel_row in range(kernel_height):
-                for kernel_column in range(kernel_width):
-                    image_row = start_row + kernel_row
-                    image_column = start_column + kernel_column
-
-                    padded_gradients[image_row, image_column] += image_contribution[image_row, image_column]
-
-                    kernel_gradients[kernel_row, kernel_column] += kernel_contribution[kernel_row, kernel_column]
-
-            bias_gradient += bias_contribution
+    for kernel_row in range(kernel_height):
+        for kernel_column in range(kernel_width):
+            rows = slice(kernel_row, kernel_row + output_height * stride, stride)
+            columns = slice(kernel_column, kernel_column + output_width * stride, stride)
+            pixels = padded_image[rows, columns]
+            kernel_gradients[kernel_row, kernel_column] = np.sum(pixels * output_gradients)
+            padded_gradients[rows, columns] += kernel[kernel_row, kernel_column] * output_gradients
 
     height, width = image.shape
-    image_gradients = np.empty(image.shape, dtype=float)
-
-    for row in range(height):
-        for column in range(width):
-            image_gradients[row, column] = padded_gradients[row + padding, column + padding]
-
+    image_gradients = padded_gradients[padding : padding + height, padding : padding + width]
+    bias_gradient = np.sum(output_gradients)
     return image_gradients, kernel_gradients, bias_gradient
 
 

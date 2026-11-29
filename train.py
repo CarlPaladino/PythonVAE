@@ -59,12 +59,12 @@ def main():
     learning_rate = 0.001
     beta = 0.5
 
-    filter_counts = [32, 64]
+    filter_counts = [16]
     latent_size = 16
 
     rng = np.random.default_rng(random_seed)
 
-    inputs, _ = load_images("data/raw/emnist-digits-train.csv", limit=sample_limit)
+    inputs, _ = load_images("data/raw/emnist-balanced-train.csv", limit=sample_limit)
     image_shape = inputs[0].shape
 
     encoder = initialize_encoder(image_shape, filter_counts, latent_size, rng, kernel_size=3, stride=2, padding=1)
